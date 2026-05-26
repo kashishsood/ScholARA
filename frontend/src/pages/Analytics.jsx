@@ -70,7 +70,7 @@ export default function Analytics() {
   ] : []
 
   const confidenceVal = data?.avg_confidence
-    ? Math.round(data.avg_confidence * 100)
+    ? Math.round(data.avg_confidence)
     : 0
 
   return (

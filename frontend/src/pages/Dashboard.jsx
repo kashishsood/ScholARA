@@ -30,7 +30,7 @@ export default function Dashboard() {
     { label: 'Documents', value: analytics?.documents?.total ?? '—', icon: FileText, color: 'text-blue-400', bg: 'bg-blue-500/10' },
     { label: 'Chat Sessions', value: analytics?.sessions?.total ?? '—', icon: MessageSquare, color: 'text-indigo-400', bg: 'bg-indigo-500/10' },
     { label: 'Queries Asked', value: analytics?.messages?.queries ?? '—', icon: Brain, color: 'text-purple-400', bg: 'bg-purple-500/10' },
-    { label: 'Avg Confidence', value: analytics?.avg_confidence ? `${Math.round(analytics.avg_confidence * 100)}%` : '—', icon: Zap, color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
+    { label: 'Avg Confidence', value: analytics?.avg_confidence ? `${Math.round(analytics.avg_confidence)}%` : '—', icon: Zap, color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
   ]
 
   return (

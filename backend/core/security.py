@@ -24,6 +24,10 @@ bearer_scheme = HTTPBearer(auto_error=False)
 # ── Password Utilities ──────────────────────────────────────
 
 def hash_password(password: str) -> str:
+    # Bcrypt has a 72-byte limit, so we truncate the password
+    # This is a common practice for bcrypt implementations
+    if len(password.encode('utf-8')) > 72:
+        password = password[:72]
     return pwd_context.hash(password)
 
 

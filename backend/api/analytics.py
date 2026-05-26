@@ -126,7 +126,7 @@ async def get_summary(
                 if (positive + negative) > 0 else None
             ),
         },
-        "avg_confidence": round(float(avg_conf), 3) if avg_conf else None,
+        "avg_confidence": min(100.0, max(0.0, round(float(avg_conf) * 100, 1))) if avg_conf else None,
         "recent_sessions": [
             {"id": s.id, "title": s.title, "updated_at": s.updated_at.isoformat()}
             for s in recent_sessions

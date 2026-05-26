@@ -127,41 +127,78 @@ def confidence_node(state: AgentState):
     chunks = state.get("reranked_chunks", [])
     
     if not chunks:
-        confidence = 0.0
+        confidence_decimal = 0.0
+        confidence_pct = 0.0
     else:
-        # 1. Retrieval Similarity (normalize 0-1)
+        # 1. Retrieval Similarity Score (improved normalization)
+        # Cosine similarity ranges from -1 to 1, but good matches are typically 0.3+
+        # We normalize assuming 0.3 = baseline, 0.7+ = excellent
         sims = [c.get("similarity_score", 0) for c in chunks]
-        # BGE embeddings cosine similarity is often high, but we'll cap it
-        retrieval_sim = min(1.0, max(0.0, sum(sims)/len(sims)))
+        avg_sim = sum(sims) / len(sims)
+        # Map 0.3->0.5, 0.5->0.75, 0.7+->1.0
+        if avg_sim >= 0.7:
+            retrieval_sim = 1.0
+        elif avg_sim >= 0.5:
+            retrieval_sim = 0.75 + (avg_sim - 0.5) * 1.25  # Scale 0.5-0.7 to 0.75-1.0
+        elif avg_sim >= 0.3:
+            retrieval_sim = 0.5 + (avg_sim - 0.3) * 1.25   # Scale 0.3-0.5 to 0.5-0.75
+        else:
+            retrieval_sim = max(0.0, avg_sim / 0.3 * 0.5)  # Scale 0-0.3 to 0-0.5
         
-        # 2. Reranker Score (CrossEncoder logits to prob)
-        def sigmoid(x):
-            return 1 / (1 + math.exp(-x)) if x > -10 else 0.0
+        # 2. Reranker Score (improved sigmoid with better scaling)
+        # CrossEncoder scores typically range from -10 to +10
+        # Positive scores indicate good relevance
+        def improved_sigmoid(x):
+            # Shift and scale to make positive scores map to higher confidence
+            # Score > 0 should give > 0.5, Score > 5 should give > 0.9
+            return 1 / (1 + math.exp(-(x + 2) / 2))  # Shifted and scaled sigmoid
             
-        r_scores = [sigmoid(c.get("reranker_score", 0)) for c in chunks]
-        rerank_score = sum(r_scores)/len(r_scores)
+        r_scores = [improved_sigmoid(c.get("reranker_score", 0)) for c in chunks]
+        rerank_score = sum(r_scores) / len(r_scores)
         
-        # 3. Citation Coverage
+        # 3. Citation Coverage (more lenient - check for any reference to source)
         synthesis = state.get("synthesis", "")
         cited = 0
         for c in chunks:
-            if f"chunk {c['chunk_index'] + 1}" in synthesis or c["filename"] in synthesis:
+            # Check multiple citation patterns
+            filename_base = c["filename"].split('.')[0]  # Without extension
+            if (f"chunk {c['chunk_index'] + 1}" in synthesis.lower() or 
+                c["filename"] in synthesis or 
+                filename_base in synthesis or
+                "source" in synthesis.lower()):  # Generic source mention
                 cited += 1
         citation_coverage = cited / len(chunks) if chunks else 0
+        # Boost citation coverage if synthesis is substantial
+        if len(synthesis) > 200 and citation_coverage > 0:
+            citation_coverage = min(1.0, citation_coverage * 1.2)
         
-        confidence_val = ((retrieval_sim + rerank_score + citation_coverage) / 3) * 100
-        confidence = round(confidence_val, 1)
+        # 4. Weighted combination (retrieval quality matters most)
+        # Weights: 50% retrieval, 30% reranker, 20% citation
+        confidence_decimal = (
+            retrieval_sim * 0.50 + 
+            rerank_score * 0.30 + 
+            citation_coverage * 0.20
+        )
+        
+        # Apply a slight boost for having multiple high-quality chunks
+        if len(chunks) >= 5 and avg_sim > 0.5:
+            confidence_decimal = confidence_decimal * 1.05  # Reduced from 1.1 to 1.05
+        
+        # CRITICAL: Cap between 0.0 and 1.0 (database stores as 0-1 decimal)
+        confidence_decimal = min(1.0, max(0.0, round(confidence_decimal, 3)))
+        confidence_pct = round(confidence_decimal * 100, 1)
     
-    # Format confidence string
-    conf_str = f"Low ({confidence}%)"
-    if confidence > 75:
-        conf_str = f"High ({confidence}%)"
-    elif confidence >= 50:
-        conf_str = f"Medium ({confidence}%)"
+    # Format confidence string for display
+    conf_str = f"Low ({confidence_pct}%)"
+    if confidence_pct > 75:
+        conf_str = f"High ({confidence_pct}%)"
+    elif confidence_pct >= 50:
+        conf_str = f"Medium ({confidence_pct}%)"
         
     final_answer = f"{state['synthesis']}\n\nConfidence:\n{conf_str}"
     
-    return {"confidence": confidence, "final_answer": final_answer}
+    # Return decimal for database storage (0-1)
+    return {"confidence": confidence_decimal, "final_answer": final_answer}
 
 
 def build_graph():
@@ -171,14 +208,14 @@ def build_graph():
     workflow.add_node("rerank", rerank_node)
     workflow.add_node("research", research_node)
     workflow.add_node("fact_check", fact_check_node)
-    workflow.add_node("confidence", confidence_node)
+    workflow.add_node("confidence_calc", confidence_node)
     
     workflow.set_entry_point("retrieve")
     workflow.add_edge("retrieve", "rerank")
     workflow.add_edge("rerank", "research")
     workflow.add_edge("research", "fact_check")
-    workflow.add_edge("fact_check", "confidence")
-    workflow.add_edge("confidence", END)
+    workflow.add_edge("fact_check", "confidence_calc")
+    workflow.add_edge("confidence_calc", END)
     
     return workflow.compile()
 
